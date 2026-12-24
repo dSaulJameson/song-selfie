@@ -757,6 +757,10 @@ export async function listStaleProcessingOrders(params?: {
   return normalizeOrderRecords(rows);
 }
 
+// Song-ready emails are only worth sending while the song is fresh. Past this
+// window an unsent order is left alone instead of being retried indefinitely.
+const SONG_EMAIL_WINDOW_HOURS = 24;
+
 export async function listCompletedOrdersMissingEmail(limit = 20) {
   await ensureDatabase();
   const sql = getSql();
@@ -767,10 +771,11 @@ export async function listCompletedOrdersMissingEmail(limit = 20) {
       where status = 'completed'
         and emailed_at is null
         and song_url is not null
-      order by completed_at asc nulls last, updated_at asc
+        and completed_at > now() - make_interval(hours => $2)
+      order by completed_at asc, updated_at asc
       limit $1
     `,
-    [Math.max(1, limit)],
+    [Math.max(1, limit), SONG_EMAIL_WINDOW_HOURS],
   );
 
   return normalizeOrderRecords(rows);
@@ -892,13 +897,36 @@ export async function completeOrder(params: {
   );
 }
 
-export async function markOrderEmailed(orderId: string) {
+// Atomically reserves the song-ready email so that concurrent callers (the queue
+// and the order status page) cannot both send it. Returns false when the email was
+// already sent, is being sent, or the order is too old to notify about.
+export async function claimOrderEmail(orderId: string) {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql.unsafe<{ id: string }[]>(
+    `
+      update song_orders
+      set emailed_at = now(),
+          updated_at = now()
+      where id = $1
+        and status = 'completed'
+        and song_url is not null
+        and emailed_at is null
+        and completed_at > now() - make_interval(hours => $2)
+      returning id
+    `,
+    [orderId, SONG_EMAIL_WINDOW_HOURS],
+  );
+  return rows.length > 0;
+}
+
+export async function releaseOrderEmail(orderId: string) {
   await ensureDatabase();
   const sql = getSql();
   await sql.unsafe(
     `
       update song_orders
-      set emailed_at = now(),
+      set emailed_at = null,
           updated_at = now()
       where id = $1
     `,

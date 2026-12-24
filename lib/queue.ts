@@ -1,4 +1,5 @@
 import {
+  claimOrderEmail,
   claimQueuedOrders,
   completeOrder,
   countProcessingOrders,
@@ -8,8 +9,8 @@ import {
   listCompletedOrdersMissingEmail,
   listStaleProcessingOrders,
   mergeOrderMetadata,
-  markOrderEmailed,
   requeueProcessingOrderWithoutGeneration,
+  releaseOrderEmail,
   releaseQueueLock,
   tryAcquireQueueLock,
   updateOrderGenerationState,
@@ -30,7 +31,7 @@ import {
   uploadSlideshow,
   uploadSong,
 } from "@/lib/object-storage";
-import { sendSongReadyEmails } from "@/lib/mailer";
+import { sendCustomerSongEmail, sendVenueSongEmail } from "@/lib/mailer";
 import { createSongSlideshow } from "@/lib/slideshow";
 
 const QUEUE_LOCK_ID = 41022;
@@ -59,17 +60,35 @@ async function deliverCompletedOrderEmail(orderId: string) {
   const slideshowUrl =
     typeof order.metadata?.slideshowUrl === "string" ? order.metadata.slideshowUrl : null;
 
-  await sendSongReadyEmails({
-    customerEmail: order.customerEmail,
-    venueEmail: venue.contactEmail,
+  const song = {
     venueName: venue.name,
     songUrl: order.songUrl,
     slideshowUrl,
     prompt: order.generatedPrompt ?? "Your Song Selfie custom song is ready.",
-    names: input.names,
-  });
+  };
 
-  await markOrderEmailed(orderId);
+  if (!(await claimOrderEmail(orderId))) {
+    return getOrderById(orderId);
+  }
+
+  try {
+    await sendCustomerSongEmail({ ...song, to: order.customerEmail });
+  } catch (error) {
+    await releaseOrderEmail(orderId);
+    throw error;
+  }
+
+  // The venue copy is best effort. A bad venue address must never cause the
+  // customer's email to be sent again.
+  try {
+    await sendVenueSongEmail({ ...song, to: venue.contactEmail, names: input.names });
+  } catch (error) {
+    console.error("Venue song email delivery failed", {
+      orderId,
+      message: error instanceof Error ? error.message : "Unknown Cloudflare mailer error",
+    });
+  }
+
   return getOrderById(orderId);
 }
 

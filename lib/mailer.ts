@@ -106,39 +106,24 @@ export async function sendAuthPasswordResetEmail(params: {
   });
 }
 
-export async function sendSongReadyEmails(params: {
-  customerEmail: string;
-  venueEmail: string;
+type SongEmail = {
+  to: string;
   venueName: string;
   songUrl: string;
   slideshowUrl?: string | null;
   prompt: string;
-  names: string;
-}) {
-  const emails = [
-    {
-      to: params.customerEmail,
-      subject: `Your ${params.venueName} AI song is ready`,
-      heading: "Your custom track is live",
-      copy: "We finished your venue anthem and uploaded it for replay.",
-    },
-    {
-      to: params.venueEmail,
-      subject: `A guest song is ready for ${params.venueName}`,
-      heading: "A new venue song just landed",
-      copy: `A guest request for ${params.names} has completed and is ready to play back.`,
-    },
-  ];
+};
 
-  await Promise.all(
-    emails.map((email) =>
-      sendTransactionalEmail({
-        to: email.to,
-        subject: email.subject,
-        html: `
+async function sendSongEmail(
+  params: SongEmail & { subject: string; heading: string; copy: string },
+) {
+  await sendTransactionalEmail({
+    to: params.to,
+    subject: params.subject,
+    html: `
           <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #201733;">
-            <h1 style="margin-bottom: 12px;">${email.heading}</h1>
-            <p>${email.copy}</p>
+            <h1 style="margin-bottom: 12px;">${params.heading}</h1>
+            <p>${params.copy}</p>
             <p><strong>Prompt:</strong> ${params.prompt}</p>
             <p><a href="${params.songUrl}" style="display: inline-block; padding: 12px 18px; background: #ff6b35; color: white; border-radius: 999px; text-decoration: none;">Listen now</a></p>
             ${
@@ -148,12 +133,28 @@ export async function sendSongReadyEmails(params: {
             }
           </div>
         `,
-        text:
-          `${email.heading}\n\n${email.copy}\n\nPrompt: ${params.prompt}\n\nListen now: ${params.songUrl}` +
-          (params.slideshowUrl ? `\nWatch slideshow: ${params.slideshowUrl}` : ""),
-      }),
-    ),
-  );
+    text:
+      `${params.heading}\n\n${params.copy}\n\nPrompt: ${params.prompt}\n\nListen now: ${params.songUrl}` +
+      (params.slideshowUrl ? `\nWatch slideshow: ${params.slideshowUrl}` : ""),
+  });
+}
+
+export async function sendCustomerSongEmail(params: SongEmail) {
+  await sendSongEmail({
+    ...params,
+    subject: `Your ${params.venueName} AI song is ready`,
+    heading: "Your custom track is live",
+    copy: "We finished your venue anthem and uploaded it for replay.",
+  });
+}
+
+export async function sendVenueSongEmail(params: SongEmail & { names: string }) {
+  await sendSongEmail({
+    ...params,
+    subject: `A guest song is ready for ${params.venueName}`,
+    heading: "A new venue song just landed",
+    copy: `A guest request for ${params.names} has completed and is ready to play back.`,
+  });
 }
 
 export async function sendVenueInviteEmail(params: {
